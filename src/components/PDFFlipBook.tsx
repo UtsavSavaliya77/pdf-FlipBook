@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import HTMLFlipBook from "react-pageflip";
 import { Document, Page, pdfjs } from "react-pdf";
 
@@ -9,6 +9,8 @@ pdfjs.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjs.vers
 interface PdfFlipBookProps {
   pdfUrl: string;
 }
+
+type BookPage = number | "blank";
 
 export default function PdfFlipBook({ pdfUrl }: PdfFlipBookProps) {
   const [numPages, setNumPages] = useState(0);
@@ -19,23 +21,42 @@ export default function PdfFlipBook({ pdfUrl }: PdfFlipBookProps) {
 
   const flipBookRef = useRef<any>(null);
   const FlipBook = HTMLFlipBook as any;
-  const pages: (number | "blank")[] = [];
 
-  if (isMobile) {
-    // Mobile: show all pages normally
-    for (let i = 1; i <= numPages; i++) {
-      pages.push(i);
-    }
-  } else {
-    // Desktop: insert blank page before last page
-    for (let i = 1; i <= numPages; i++) {
-      if (i === numPages && numPages % 2 === 1) {
-        pages.push("blank");
+  const pages: BookPage[] = useMemo(() => {
+    const bookPages: BookPage[] = [];
+
+    if (!numPages) return bookPages;
+
+    if (isMobile) {
+      for (let i = 1; i <= numPages; i++) {
+        bookPages.push(i);
       }
 
-      pages.push(i);
+      return bookPages;
     }
-  }
+
+    // Desktop: first page should act as centered cover
+    bookPages.push(1);
+
+    // Desktop: middle pages should act as normal spread
+    for (let i = 2; i < numPages; i++) {
+      bookPages.push(i);
+    }
+
+    // Add blank before last page if needed,
+    // so last page becomes single centered back cover
+    if (numPages > 1 && numPages % 2 === 1) {
+      bookPages.push("blank");
+    }
+
+    // Desktop: last page should act as centered back cover
+    if (numPages > 1) {
+      bookPages.push(numPages);
+    }
+
+    return bookPages;
+  }, [numPages, isMobile]);
+
   useEffect(() => {
     const updateSize = () => {
       const width = window.innerWidth;
@@ -47,22 +68,17 @@ export default function PdfFlipBook({ pdfUrl }: PdfFlipBookProps) {
       let newWidth: number;
 
       if (width < 425) {
-        // Small mobile
         newWidth = Math.min(width - 18, 380);
       } else if (width < 768) {
-        // Large mobile / tablet portrait
         newWidth = Math.min(width - 20, 600);
       } else if (width < 1200) {
-        // Laptop
         newWidth = Math.min(width * 0.45, 700);
       } else {
-        // Desktop
         newWidth = Math.min(width * 0.65, 1000);
       }
 
-      let newHeight = newWidth * 1.414; // A4 page ratio
+      let newHeight = newWidth * 1.414;
 
-      // Desktop पर height screen से बाहर न जाए
       if (!mobile && newHeight > height * 0.8) {
         newHeight = height * 0.8;
         newWidth = newHeight / 1.414;
@@ -101,6 +117,34 @@ export default function PdfFlipBook({ pdfUrl }: PdfFlipBookProps) {
     pageFlip.flipPrev("bottom");
   };
 
+  const getCurrentPdfPage = () => {
+    const page = pages[currentPage];
+
+    if (typeof page === "number") {
+      return page;
+    }
+
+    const previousPage = pages[currentPage - 1];
+
+    if (typeof previousPage === "number") {
+      return previousPage;
+    }
+
+    return 1;
+  };
+
+  const isFirstPage = currentPage <= 0;
+  const isLastPage = currentPage >= pages.length - 1;
+
+  const isCoverPage = !isMobile && currentPage === 0;
+  const isBackCoverPage = !isMobile && currentPage >= pages.length - 1;
+
+  const bookShiftX = isCoverPage
+    ? -pageWidth / 2
+    : isBackCoverPage
+      ? pageWidth / 2
+      : 0;
+
   return (
     <div className="w-full flex flex-col items-center justify-center py-6 md:py-10">
       <Document
@@ -125,86 +169,91 @@ export default function PdfFlipBook({ pdfUrl }: PdfFlipBookProps) {
                 touchAction: isMobile ? "pan-y" : "auto",
               }}
             >
-              <FlipBook
-                key={`${pageWidth}-${pageHeight}-${numPages}`}
-                ref={flipBookRef}
-                width={pageWidth}
-                height={pageHeight}
-                size="fixed"
-                minWidth={300}
-                maxWidth={1400}
-                minHeight={520}
-                maxHeight={2000}
-                drawShadow={true}
-                flippingTime={1000}
-                usePortrait={isMobile}
-                startPage={0}
-                showCover={!isMobile}
-                mobileScrollSupport={false}
-                showPageCorners={isMobile}
-                disableFlipByClick={false}
-                clickEventForward={true}
-                useMouseEvents={isMobile}
-                swipeDistance={30}
-                maxShadowOpacity={0.5}
-                className="mx-auto shadow-2xl"
-                style={{}}
-                onFlip={(e: any) => setCurrentPage(e.data)}
+              <div
+                style={{
+                  transform: `translateX(${bookShiftX}px)`,
+                  transition: "transform 0.35s ease",
+                }}
               >
-                {pages.map((page, index) => (
-                  <div
-                    key={index}
-                    className="bg-white flex items-center justify-center overflow-hidden"
-                    style={{
-                      width: pageWidth,
-                      height: pageHeight,
-                    }}
-                  >
-                    {page === "blank" ? (
-                      <div className="w-full h-full bg-white" />
-                    ) : (
-                      <Page
-                        pageNumber={page}
-                        width={pageWidth}
-                        renderTextLayer={false}
-                        renderAnnotationLayer={false}
-                      />
-                    )}
-                  </div>
-                ))}
-              </FlipBook>
+                <FlipBook
+                  key={`${pageWidth}-${pageHeight}-${numPages}-${isMobile}`}
+                  ref={flipBookRef}
+                  width={pageWidth}
+                  height={pageHeight}
+                  size="fixed"
+                  minWidth={300}
+                  maxWidth={1400}
+                  minHeight={520}
+                  maxHeight={2000}
+                  drawShadow={true}
+                  flippingTime={1000}
+                  usePortrait={isMobile}
+                  startPage={0}
+                  showCover={!isMobile}
+                  mobileScrollSupport={false}
+                  maxShadowOpacity={0.5}
+                  showPageCorners={isMobile}
+                  disableFlipByClick={!isMobile}
+                  clickEventForward={isMobile}
+                  useMouseEvents={isMobile}
+                  swipeDistance={isMobile ? 30 : 0}
+                  className="mx-auto shadow-2xl"
+                  style={{}}
+                  onFlip={(e: any) => setCurrentPage(e.data)}
+                >
+                  {pages.map((page, index) => (
+                    <div
+                      key={`${page}-${index}`}
+                      className="bg-white flex items-center justify-center overflow-hidden"
+                      style={{
+                        width: pageWidth,
+                        height: pageHeight,
+                      }}
+                    >
+                      {page === "blank" ? (
+                        <div className="w-full h-full bg-white" />
+                      ) : (
+                        <Page
+                          pageNumber={page}
+                          width={pageWidth}
+                          renderTextLayer={false}
+                          renderAnnotationLayer={false}
+                        />
+                      )}
+                    </div>
+                  ))}
+                </FlipBook>
+              </div>
             </div>
 
-            {/* Desktop Controls */}
             {!isMobile && (
               <div className="mt-6 flex items-center justify-between gap-6">
                 <button
                   type="button"
                   onClick={prevPage}
-                  disabled={currentPage <= 0}
-                  className="rounded-full bg-black px-6 py-3 text-white font-medium disabled:opacity-40 disabled:cursor-not-allowed hover:bg-gray-800 transition"
+                  disabled={isFirstPage}
+                  className="rounded-full bg-black px-6 py-3 text-white font-medium disabled:opacity-40 disabled:cursor-not-allowed hover:bg-black transition"
                 >
                   ← Previous
                 </button>
 
-                <div className="text-sm font-medium text-gray-700">
-                  Page {currentPage + 1} of {numPages}
+                <div className="text-sm font-medium text-white">
+                  Page {getCurrentPdfPage()} of {numPages}
                 </div>
 
                 <button
                   type="button"
                   onClick={nextPage}
-                  disabled={currentPage >= numPages - 1}
-                  className="rounded-full bg-black px-6 py-3 text-white font-medium disabled:opacity-40 disabled:cursor-not-allowed hover:bg-gray-800 transition"
+                  disabled={isLastPage}
+                  className="rounded-full bg-black px-6 py-3 text-white font-medium disabled:opacity-40 disabled:cursor-not-allowed hover:bg-black transition"
                 >
                   Next →
                 </button>
               </div>
             )}
 
-            {/* Mobile Hint */}
             {isMobile && (
-              <div className="mt-4 text-sm text-gray-500">
+              <div className="mt-4 text-sm text-white">
                 Swipe left or right to change page
               </div>
             )}
