@@ -142,7 +142,8 @@ export default function PdfFlipBook({ pdfUrl }: PdfFlipBookProps) {
                 showCover={!isMobile}
                 mobileScrollSupport={false}
                 showPageCorners={isMobile}
-                disableFlipByClick={true}
+                disableFlipByClick={false}
+                clickEventForward={true}
                 useMouseEvents={isMobile}
                 swipeDistance={30}
                 maxShadowOpacity={0.5}
