@@ -14,7 +14,7 @@ export default function Home() {
       <div className="absolute inset-0 bg-black/80" />
 
       <div className="relative z-10">
-        <PdfFlipBook pdfUrl="/catalogs/Kaneriya_Catalouge.pdf" />
+        <PdfFlipBook pdfUrl="/catalogs/F_Catalouge.pdf" />
       </div>
     </main>
   );

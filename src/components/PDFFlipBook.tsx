@@ -12,6 +12,16 @@ interface PdfFlipBookProps {
 
 type BookPage = number | "blank";
 
+type SpecialTransition =
+  | "openingFrontCover"
+  | "closingFrontCover"
+  | "openingBackCover"
+  | "closingBackCover"
+  | null;
+
+const FLIPPING_TIME = 1000;
+const PAGE_FLIP_SOUND = "/sounds/flip-f.mp3";
+
 export default function PdfFlipBook({ pdfUrl }: PdfFlipBookProps) {
   const [numPages, setNumPages] = useState(0);
   const [pageWidth, setPageWidth] = useState(650);
@@ -19,7 +29,16 @@ export default function PdfFlipBook({ pdfUrl }: PdfFlipBookProps) {
   const [isMobile, setIsMobile] = useState(false);
   const [currentPage, setCurrentPage] = useState(0);
 
+  const [specialTransition, setSpecialTransition] =
+    useState<SpecialTransition>(null);
+
   const flipBookRef = useRef<any>(null);
+
+  // Sound refs
+  const flipSoundRef = useRef<HTMLAudioElement | null>(null);
+  const soundUnlockedRef = useRef(false);
+  const lastSoundTimeRef = useRef(0);
+
   const FlipBook = HTMLFlipBook as any;
 
   const pages: BookPage[] = useMemo(() => {
@@ -35,21 +54,20 @@ export default function PdfFlipBook({ pdfUrl }: PdfFlipBookProps) {
       return bookPages;
     }
 
-    // Desktop: first page should act as centered cover
+    // Front cover
     bookPages.push(1);
 
-    // Desktop: middle pages should act as normal spread
+    // Inner pages
     for (let i = 2; i < numPages; i++) {
       bookPages.push(i);
     }
 
-    // Add blank before last page if needed,
-    // so last page becomes single centered back cover
+    // Add blank if needed so back cover becomes single page
     if (numPages > 1 && numPages % 2 === 1) {
       bookPages.push("blank");
     }
 
-    // Desktop: last page should act as centered back cover
+    // Back cover
     if (numPages > 1) {
       bookPages.push(numPages);
     }
@@ -96,23 +114,155 @@ export default function PdfFlipBook({ pdfUrl }: PdfFlipBookProps) {
     };
   }, []);
 
+  useEffect(() => {
+    flipSoundRef.current?.load();
+  }, []);
+
+  const unlockFlipSound = () => {
+    const audio = flipSoundRef.current;
+
+    if (!audio || soundUnlockedRef.current) return;
+
+    audio.muted = true;
+    audio.volume = 0;
+
+    audio
+      .play()
+      .then(() => {
+        audio.pause();
+        audio.currentTime = 0;
+        audio.muted = false;
+        audio.volume = 0.75;
+        soundUnlockedRef.current = true;
+      })
+      .catch(() => {
+        audio.muted = false;
+        audio.volume = 0.75;
+      });
+  };
+
+  const playFlipSound = () => {
+    const audio = flipSoundRef.current;
+
+    if (!audio) return;
+
+    const now = Date.now();
+
+    // Prevent double sound
+    if (now - lastSoundTimeRef.current < 300) return;
+
+    lastSoundTimeRef.current = now;
+
+    try {
+      audio.pause();
+      audio.currentTime = 0;
+      audio.muted = false;
+      audio.volume = 0.75;
+
+      audio.play().catch((error) => {
+        console.warn("Page flip sound blocked or failed:", error);
+      });
+    } catch (error) {
+      console.warn("Page flip sound error:", error);
+    }
+  };
+
   const onDocumentLoadSuccess = ({ numPages }: { numPages: number }) => {
     setNumPages(numPages);
     setCurrentPage(0);
+    setSpecialTransition(null);
   };
 
-  const nextPage = () => {
-    const pageFlip = flipBookRef.current?.pageFlip?.();
+  const handleFlip = (e: any) => {
+    // Mobile swipe sound
+    if (isMobile) {
+      playFlipSound();
+    }
 
-    if (!pageFlip) return;
+    setCurrentPage(e.data);
+    setSpecialTransition(null);
+  };
+
+  const getPageFlip = () => {
+    return flipBookRef.current?.pageFlip?.();
+  };
+
+  const isFirstPage = currentPage <= 0;
+  const isLastPage = currentPage >= pages.length - 1;
+
+  const isFrontCoverPage = !isMobile && currentPage === 0;
+  const isBackCoverPage = !isMobile && currentPage >= pages.length - 1;
+
+  const isFirstInnerSpread = !isMobile && currentPage > 0 && currentPage <= 1;
+
+  const lastSpreadStartIndex = Math.max(1, pages.length - 3);
+
+  const isLastInnerSpread =
+    !isMobile &&
+    pages.length > 1 &&
+    currentPage >= lastSpreadStartIndex &&
+    currentPage < pages.length - 1;
+
+  const nextPage = () => {
+    const pageFlip = getPageFlip();
+
+    if (!pageFlip || specialTransition) return;
+
+    playFlipSound();
+
+    // Cover -> first spread
+    if (!isMobile && currentPage === 0) {
+      setSpecialTransition("openingFrontCover");
+
+      requestAnimationFrame(() => {
+        pageFlip.flipNext("bottom");
+      });
+
+      return;
+    }
+
+    // Last spread -> back cover
+    if (!isMobile && isLastInnerSpread) {
+      setSpecialTransition("openingBackCover");
+
+      requestAnimationFrame(() => {
+        pageFlip.flipNext("bottom");
+      });
+
+      return;
+    }
 
     pageFlip.flipNext("bottom");
   };
 
   const prevPage = () => {
-    const pageFlip = flipBookRef.current?.pageFlip?.();
+    const pageFlip = getPageFlip();
 
-    if (!pageFlip) return;
+    if (!pageFlip || specialTransition) return;
+
+    playFlipSound();
+
+    // First spread -> cover
+    if (!isMobile && isFirstInnerSpread) {
+      setSpecialTransition("closingFrontCover");
+
+      requestAnimationFrame(() => {
+        pageFlip.flipPrev("bottom");
+      });
+
+      return;
+    }
+
+    // Back cover -> last spread
+    if (!isMobile && isBackCoverPage) {
+      setSpecialTransition("closingBackCover");
+
+      requestAnimationFrame(() => {
+        pageFlip.flipPrev("bottom");
+      });
+
+      return;
+    }
 
     pageFlip.flipPrev("bottom");
   };
@@ -133,38 +283,63 @@ export default function PdfFlipBook({ pdfUrl }: PdfFlipBookProps) {
     return 1;
   };
 
-  const isFirstPage = currentPage <= 0;
-  const isLastPage = currentPage >= pages.length - 1;
+  const bookShiftX = (() => {
+    if (isMobile) return 0;
 
-  const isCoverPage = !isMobile && currentPage === 0;
-  const isBackCoverPage = !isMobile && currentPage >= pages.length - 1;
+    if (specialTransition === "openingFrontCover") {
+      return 0;
+    }
 
-  const bookShiftX = isCoverPage
-    ? -pageWidth / 2
-    : isBackCoverPage
-      ? pageWidth / 2
-      : 0;
+    if (specialTransition === "closingFrontCover") {
+      return -pageWidth / 2;
+    }
+
+    if (specialTransition === "openingBackCover") {
+      return pageWidth / 2;
+    }
+
+    if (specialTransition === "closingBackCover") {
+      return 0;
+    }
+
+    if (isFrontCoverPage) {
+      return -pageWidth / 2;
+    }
+
+    if (isBackCoverPage) {
+      return pageWidth / 2;
+    }
+
+    return 0;
+  })();
 
   return (
-    <div className="w-full flex flex-col items-center justify-center py-6 md:py-10">
+    <div
+      className="w-full flex flex-col items-center justify-center py-6 md:py-10"
+      onPointerDown={unlockFlipSound}
+      onTouchStart={unlockFlipSound}
+      onMouseDown={unlockFlipSound}
+    >
+      <audio
+        ref={flipSoundRef}
+        src={PAGE_FLIP_SOUND}
+        preload="auto"
+        playsInline
+        onError={(event) => {
+          console.warn("Page flip sound failed to load:", event);
+        }}
+      />
+
       <Document
         file={pdfUrl}
         onLoadSuccess={onDocumentLoadSuccess}
-        loading={
-          <div className="text-lg font-medium">
-            Loading PDF...
-          </div>
-        }
-        error={
-          <div className="text-red-500">
-            Failed to load PDF.
-          </div>
-        }
+        loading={<div className="text-lg font-medium">Loading PDF...</div>}
+        error={<div className="text-red-500">Failed to load PDF.</div>}
       >
         {numPages > 0 && (
           <>
             <div
-              className="relative flex justify-center items-center w-full overflow-hidden"
+              className="relative flex justify-center items-center w-full overflow-visible"
               style={{
                 touchAction: isMobile ? "pan-y" : "auto",
               }}
@@ -172,7 +347,8 @@ export default function PdfFlipBook({ pdfUrl }: PdfFlipBookProps) {
               <div
                 style={{
                   transform: `translateX(${bookShiftX}px)`,
-                  transition: "transform 0.35s ease",
+                  transition: `transform ${FLIPPING_TIME}ms cubic-bezier(0.18, 0.72, 0.2, 1)`,
+                  willChange: "transform",
                 }}
               >
                 <FlipBook
@@ -186,7 +362,7 @@ export default function PdfFlipBook({ pdfUrl }: PdfFlipBookProps) {
                   minHeight={520}
                   maxHeight={2000}
                   drawShadow={true}
-                  flippingTime={1000}
+                  flippingTime={FLIPPING_TIME}
                   usePortrait={isMobile}
                   startPage={0}
                   showCover={!isMobile}
@@ -197,9 +373,9 @@ export default function PdfFlipBook({ pdfUrl }: PdfFlipBookProps) {
                   clickEventForward={isMobile}
                   useMouseEvents={isMobile}
                   swipeDistance={isMobile ? 30 : 0}
-                  className="mx-auto shadow-2xl"
+                  className="mx-auto"
                   style={{}}
-                  onFlip={(e: any) => setCurrentPage(e.data)}
+                  onFlip={handleFlip}
                 >
                   {pages.map((page, index) => (
                     <div
@@ -228,23 +404,25 @@ export default function PdfFlipBook({ pdfUrl }: PdfFlipBookProps) {
 
             {!isMobile && (
               <div className="mt-6 flex items-center justify-between gap-6">
-                <button
+                      <button
                   type="button"
+                  onPointerDown={unlockFlipSound}
                   onClick={prevPage}
-                  disabled={isFirstPage}
+                  disabled={isFirstPage || Boolean(specialTransition)}
                   className="rounded-full bg-black px-6 py-3 text-white font-medium disabled:opacity-40 disabled:cursor-not-allowed hover:bg-black transition"
                 >
                   ← Previous
                 </button>
 
+
                 <div className="text-sm font-medium text-white">
                   Page {getCurrentPdfPage()} of {numPages}
                 </div>
-
                 <button
                   type="button"
+                  onPointerDown={unlockFlipSound}
                   onClick={nextPage}
-                  disabled={isLastPage}
+                  disabled={isLastPage || Boolean(specialTransition)}
                   className="rounded-full bg-black px-6 py-3 text-white font-medium disabled:opacity-40 disabled:cursor-not-allowed hover:bg-black transition"
                 >
                   Next →
