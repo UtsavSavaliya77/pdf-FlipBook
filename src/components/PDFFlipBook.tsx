@@ -339,7 +339,7 @@ export default function PdfFlipBook({ pdfUrl }: PdfFlipBookProps) {
         {numPages > 0 && (
           <>
             <div
-              className="relative flex justify-center items-center w-full overflow-visible"
+              className="relative flex justify-center items-center w-full overflow-hidden"
               style={{
                 touchAction: isMobile ? "pan-y" : "auto",
               }}
